@@ -223,11 +223,11 @@ function hsPinRight(wrap, n) {
           if (italic[n]) cls.push("it");
           if (sep[n - 1]) cls.push("sep");
           var doShade = re && !row.isTarget && re.test(row.label);
-          var mm = doShade ? minMax(row.vals) : [null, null];
+          var mm = doShade ? minMax(row.vals.map(function (v, i) { return per[i].isCurrent ? null : v; })) : [null, null];
           html += "<tr class='" + cls.join(" ") + "'><td class='lbl" + (right[n] ? " r" : "") + "'>" + esc(row.label) + "</td>";
-          row.vals.forEach(function (v) {
+          row.vals.forEach(function (v, i) {
             var bg = null;
-            if (doShade && v !== null && mm[1] !== mm[0]) { var t = (v - mm[0]) / (mm[1] - mm[0]); bg = scale3(hib ? t : 1 - t, BAD, MID, GOOD); }
+            if (doShade && v !== null && !per[i].isCurrent && mm[1] !== mm[0]) { var t = (v - mm[0]) / (mm[1] - mm[0]); bg = scale3(hib ? t : 1 - t, BAD, MID, GOOD); }
             html += "<td class='num'" + (bg ? " style='background:" + bg + "'" : "") + ">" + fmt(v, row.pct) + "</td>";
           });
           html += deltaCell(row);

@@ -203,7 +203,7 @@ function hsPinRight(wrap, n) {
         var topN = Number(config.top_n) || 0; if (topN > 0) cats = cats.slice(0, topN);
 
         var minVol = Number(config.min_volume) || 0, scope = config.shade_scope || "row";
-        function usable(c) { return c.rates.map(function (r, i) { return (c.vols[i] === null || c.vols[i] >= minVol) ? r : null; }); }
+        function usable(c) { return c.rates.map(function (r, i) { return (!periods[i].isCurrent && (c.vols[i] === null || c.vols[i] >= minVol)) ? r : null; }); }
         var tableMM = minMax([].concat.apply([], cats.map(usable)));
         var showShare = config.show_share !== false && !!shrF, showTrend = config.show_trend !== false;
 
@@ -244,6 +244,7 @@ function hsPinRight(wrap, n) {
           html += "<tr><td class='lbl'>" + esc(c.label) + "</td>";
           periods.forEach(function (p, i) {
             var r = c.rates[i], low = c.vols[i] !== null && c.vols[i] < minVol, bg = null;
+            if (p.isCurrent) low = true;
             if (scope !== "none" && !low && r !== null && mm[0] !== null && mm[1] !== mm[0]) { var t = (r - mm[0]) / (mm[1] - mm[0]); bg = scale3(hib ? t : 1 - t, BAD, MID, GOOD); }
             var tip = c.vols[i] !== null ? " title='Surveys: " + Math.round(c.vols[i]).toLocaleString() + "'" : "";
             html += "<td class='num" + (low ? " lowvol" : "") + "'" + tip + (bg ? " style='background:" + bg + "'" : "") + ">" + (r === null ? "" : (r * 100).toFixed(dec) + "%") + "</td>";

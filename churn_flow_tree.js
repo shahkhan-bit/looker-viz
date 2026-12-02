@@ -1,6 +1,5 @@
 /*
- * Churn Flow Tree — Looker custom visualization (v2)
- 
+ * Churn Flow Tree — Looker custom visualization (v2.1: robust state, errors shown in the tile)
  * ---------------------------------------------------------------------------
  * Every DIMENSION in the query is one level of the tree, in column order (use the dynamic
  * "Tree level 1..6" dimensions to let users change the levels from the dashboard).
@@ -264,71 +263,98 @@
   }
 
   // ---------------------------------------------------------------- Looker API
+  // Options live in a constant and all state lives on the tile's own DOM element, because Looker may call
+  // create() and updateAsync() on different copies of this object.
+  var OPTIONS = {
+    root_label:          { section: 'Tree',   order: 1, type: 'string',  label: 'Root label', default: 'Customers active in M-1' },
+    orientation:         { section: 'Tree',   order: 2, type: 'string',  label: 'Layout', display: 'select',
+                           values: [{ 'Left to right': 'horizontal' }, { 'Top to bottom': 'vertical' }], default: 'horizontal' },
+    initial_depth:       { section: 'Tree',   order: 3, type: 'number',  label: 'Levels open on load', default: 2 },
+    max_children:        { section: 'Tree',   order: 4, type: 'number',  label: 'Max branches per node (rest = Other)', default: 10 },
+    sort_by:             { section: 'Tree',   order: 5, type: 'string',  label: 'Sort branches by', display: 'select',
+                           values: [{ 'Excess churned': 'excess' }, { 'Churned customers': 'churned' }, { 'Churn rate': 'rate' },
+                                    { 'Customers': 'value' }, { 'Label': 'label' }], default: 'excess' },
+    stop_at_null:        { section: 'Tree',   order: 6, type: 'boolean', label: 'Stop a branch at blank values', default: true },
+    node_width:          { section: 'Tree',   order: 7, type: 'number',  label: 'Node width (px)', default: 230 },
+    show_pct_parent:     { section: 'Labels', order: 1, type: 'boolean', label: 'Show % of parent', default: true },
+    show_pct_total:      { section: 'Labels', order: 2, type: 'boolean', label: 'Show % of total', default: true },
+    rate_label:          { section: 'Rate',   order: 1, type: 'string',  label: 'Rate label (2nd measure / 1st)', default: 'Churn' },
+    color_by_rate:       { section: 'Rate',   order: 2, type: 'boolean', label: 'Colour nodes by rate vs total', default: true },
+    higher_is_worse:     { section: 'Rate',   order: 3, type: 'boolean', label: 'Higher rate is worse (pink)', default: true },
+    color_saturation_at: { section: 'Rate',   order: 4, type: 'number',  label: 'Full colour at index ± (0.5 = 1.5×)', default: 0.5 },
+    min_customers_colour:{ section: 'Rate',   order: 5, type: 'number',  label: 'Min customers to colour a node', default: 500 }
+  };
+
+  function hostFor(element) {
+    var host = element.querySelector('.cft-host');
+    if (!host) {
+      element.innerHTML = '';
+      host = document.createElement('div');
+      host.className = 'cft-host';
+      host.style.cssText = 'position:absolute;top:0;left:0;right:0;bottom:0;overflow:auto;';
+      if (!element.style.position) element.style.position = 'relative';
+      if (!element.style.height) element.style.height = '100%';
+      element.appendChild(host);
+    }
+    return host;
+  }
+
+  function showError(element, err) {
+    var host = hostFor(element);
+    host.innerHTML = '';
+    html('div', 'font:13px Arial,sans-serif;color:' + C.brown + ';background:' + C.cream + ';border:2px solid ' + C.pink +
+      ';border-radius:12px;padding:12px;margin:10px;', host, 'Churn Flow Tree error: ' + (err && err.message ? err.message : String(err)));
+    if (window.console) console.error('[churn_flow_tree]', err);
+  }
+
   looker.plugins.visualizations.add({
     id: 'churn_flow_tree',
     label: 'Churn Flow Tree',
-    options: {
-      root_label:          { section: 'Tree',   order: 1, type: 'string',  label: 'Root label', default: 'Customers active in M-1' },
-      orientation:         { section: 'Tree',   order: 2, type: 'string',  label: 'Layout', display: 'select',
-                             values: [{ 'Left to right': 'horizontal' }, { 'Top to bottom': 'vertical' }], default: 'horizontal' },
-      initial_depth:       { section: 'Tree',   order: 3, type: 'number',  label: 'Levels open on load', default: 2 },
-      max_children:        { section: 'Tree',   order: 4, type: 'number',  label: 'Max branches per node (rest = Other)', default: 10 },
-      sort_by:             { section: 'Tree',   order: 5, type: 'string',  label: 'Sort branches by', display: 'select',
-                             values: [{ 'Excess churned': 'excess' }, { 'Churned customers': 'churned' }, { 'Churn rate': 'rate' },
-                                      { 'Customers': 'value' }, { 'Label': 'label' }], default: 'excess' },
-      stop_at_null:        { section: 'Tree',   order: 6, type: 'boolean', label: 'Stop a branch at blank values', default: true },
-      node_width:          { section: 'Tree',   order: 7, type: 'number',  label: 'Node width (px)', default: 230 },
-      show_pct_parent:     { section: 'Labels', order: 1, type: 'boolean', label: 'Show % of parent', default: true },
-      show_pct_total:      { section: 'Labels', order: 2, type: 'boolean', label: 'Show % of total', default: true },
-      rate_label:          { section: 'Rate',   order: 1, type: 'string',  label: 'Rate label (2nd measure / 1st)', default: 'Churn' },
-      color_by_rate:       { section: 'Rate',   order: 2, type: 'boolean', label: 'Colour nodes by rate vs total', default: true },
-      higher_is_worse:     { section: 'Rate',   order: 3, type: 'boolean', label: 'Higher rate is worse (pink)', default: true },
-      color_saturation_at: { section: 'Rate',   order: 4, type: 'number',  label: 'Full colour at index ± (0.5 = 1.5×)', default: 0.5 },
-      min_customers_colour:{ section: 'Rate',   order: 5, type: 'number',  label: 'Min customers to colour a node', default: 500 }
-    },
+    options: OPTIONS,
 
     create: function (element) {
-      element.innerHTML = '';
-      this._container = document.createElement('div');
-      this._container.style.cssText = 'width:100%;height:100%;overflow:auto;';
-      element.appendChild(this._container);
-      this._state = { open: {}, sig: null, level: null, sortOverride: null };
+      try { hostFor(element); } catch (e) { showError(element, e); }
     },
 
     updateAsync: function (data, element, config, queryResponse, details, done) {
-      this.clearErrors();
-      var fields = queryResponse.fields;
-      var dims = fields.dimension_like || [];
-      var meas = fields.measure_like || [];
-      if (queryResponse.pivots && queryResponse.pivots.length) {
-        this.addError({ title: 'Pivots not supported', message: 'Remove the pivot: each dimension becomes a level of the tree.' });
-        return done();
-      }
-      if (!dims.length || !meas.length) {
-        this.addError({ title: 'Needs dimensions and a measure', message: 'Add dimensions (tree levels, in column order) and a measure (node size). Optional 2nd measure = churned customers.' });
-        return done();
-      }
-      var cfg = {};
-      for (var k in this.options) cfg[k] = config[k] !== undefined ? config[k] : this.options[k].default;
-      var self = this, s = this._state;
-      s.cfg = cfg;
-      s.m1 = meas[0]; s.m2 = meas[1] || null; s.hasRate = !!s.m2;
-      s.m1Label = s.m1.label_short || s.m1.label; s.m2Label = s.m2 ? (s.m2.label_short || s.m2.label) : '';
-      s.rowCount = data.length;
-      s.truncatedWarning = [500, 1000, 5000, 50000].indexOf(data.length) >= 0;
+      var vis = this;
+      try {
+        if (vis.clearErrors) vis.clearErrors();
+        var fields = queryResponse.fields || {};
+        var dims = fields.dimension_like || fields.dimensions || [];
+        var meas = (fields.measure_like || fields.measures || []).concat([]);
+        if (queryResponse.pivots && queryResponse.pivots.length) throw new Error('Remove the pivot: each dimension becomes a level of the tree.');
+        if (!dims.length || !meas.length) throw new Error('Add dimensions (tree levels, in column order) and a measure (node size). Optional 2nd measure = churned customers.');
 
-      this._rebuild = function () {
-        var c2 = Object.assign({}, cfg);
-        if (s.sortOverride) c2.sort_by = s.sortOverride;
-        s.root = buildTree(data, dims, s.m1, s.m2, c2);
-        var sig = dims.map(function (d) { return d.name; }).join(',') + '|' + JSON.stringify(data.length) + '|' + cfg.initial_depth;
-        if (s.sig !== sig) {
-          s.open = {}; s.level = Number(cfg.initial_depth) || 1;
-          openToDepth(s.root, s.level, s.open); s.sig = sig;
-        }
-        render(self);
-      };
-      this._rebuild();
+        var cfg = {};
+        for (var k in OPTIONS) cfg[k] = (config && config[k] !== undefined && config[k] !== null) ? config[k] : OPTIONS[k].default;
+
+        var host = hostFor(element);
+        var s = element.__cftState || (element.__cftState = { open: {}, sig: null, level: null, sortOverride: null });
+        s.cfg = cfg;
+        s.m1 = meas[0]; s.m2 = meas[1] || null; s.hasRate = !!s.m2;
+        s.m1Label = s.m1.label_short || s.m1.label; s.m2Label = s.m2 ? (s.m2.label_short || s.m2.label) : '';
+        s.rowCount = data.length;
+        s.truncatedWarning = [500, 1000, 5000, 50000].indexOf(data.length) >= 0;
+
+        var ctx = { _container: host, _state: s };
+        ctx._rebuild = function () {
+          try {
+            var c2 = {}; for (var kk in cfg) c2[kk] = cfg[kk];
+            if (s.sortOverride) c2.sort_by = s.sortOverride;
+            s.root = buildTree(data, dims, s.m1, s.m2, c2);
+            var sig = dims.map(function (d) { return d.name; }).join(',') + '|' + data.length + '|' + cfg.initial_depth;
+            if (s.sig !== sig) {
+              s.open = {}; s.level = Number(cfg.initial_depth) || 1;
+              openToDepth(s.root, s.level, s.open); s.sig = sig;
+            }
+            render(ctx);
+          } catch (e) { showError(element, e); }
+        };
+        ctx._rebuild();
+      } catch (e) {
+        showError(element, e);
+      }
       done();
     }
   });

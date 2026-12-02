@@ -1,5 +1,5 @@
 /*
- * Churn Flow Tree — Looker custom visualization (v2.1: robust state, errors shown in the tile)
+ * Churn Flow Tree — Looker custom visualization (v2.2: top-down layout, bigger text, dark coloured branches)
  * ---------------------------------------------------------------------------
  * Every DIMENSION in the query is one level of the tree, in column order (use the dynamic
  * "Tree level 1..6" dimensions to let users change the levels from the dashboard).
@@ -100,6 +100,7 @@
       metrics(other, rate0);
       kids = keep.concat([other]);
     }
+    kids.forEach(function (k, i) { k.branch = node.depth === 0 ? i : node.branch; });
     node.children = kids;
     kids.forEach(function (k) { if (!k.isOther) finalize(k, cfg, rate0); });
   }
@@ -116,8 +117,8 @@
         n.slot = (n.visibleKids[0].slot + n.visibleKids[n.visibleKids.length - 1].slot) / 2;
       } else { n.slot = leaf++; }
     })(root);
-    var levelGap = horizontal ? size.nw + 56 : size.nh + 46;
-    var slotGap = horizontal ? size.nh + 12 : size.nw + 14;
+    var levelGap = horizontal ? size.nw + 70 : size.nh + 70;
+    var slotGap = horizontal ? size.nh + 16 : size.nw + 22;
     var maxX = 0, maxY = 0;
     nodes.forEach(function (n) {
       var a = n.depth * levelGap, b = n.slot * slotGap;
@@ -128,51 +129,61 @@
   }
 
   // ---------------------------------------------------------------- rendering
+  var BRANCH = ['#5E2D20', '#B0177F', '#0A6E8F', '#7A5C00', '#5B2A86', '#1E6B3A', '#9C3D10', '#1B3A6B', '#6B0F3A', '#2F4F4F'];
+
   function render(viz) {
     var s = viz._state, cfg = s.cfg, root = s.root;
     var host = viz._container;
+    var keepLeft = host.scrollLeft, keepTop = host.scrollTop;
     host.innerHTML = '';
     if (!root) return;
     host.style.background = C.cream;
+    var F = Math.max(0.7, Math.min(2, Number(cfg.font_scale) || 1));
 
     // toolbar
-    var bar = html('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid ' + C.brown + '22;font:12px Arial,sans-serif;color:' + C.brown + ';position:sticky;top:0;left:0;background:' + C.cream + ';z-index:2;', host);
+    var bar = html('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-bottom:2px solid ' + C.brown + '33;font:' + Math.round(14 * F) + 'px Arial,sans-serif;color:' + C.brown + ';position:sticky;top:0;background:' + C.cream + ';z-index:2;', host);
     function btn(label, onClick, active) {
-      var b = html('button', 'border:1.5px solid ' + C.brown + ';border-radius:8px;padding:3px 9px;font:12px Arial,sans-serif;cursor:pointer;background:' + (active ? C.brown : C.cream) + ';color:' + (active ? C.yellow : C.brown) + ';', bar, label);
+      var b = html('button', 'border:2px solid ' + C.brown + ';border-radius:10px;padding:4px 11px;font:bold ' + Math.round(13 * F) + 'px Arial,sans-serif;cursor:pointer;background:' + (active ? C.brown : C.cream) + ';color:' + (active ? C.yellow : C.brown) + ';', bar, label);
       b.addEventListener('click', onClick);
       return b;
     }
-    html('span', 'font-weight:bold;margin-right:2px;', bar, 'Open to level');
+    html('span', 'font-weight:bold;', bar, 'Open to level');
     for (var lv = 1; lv <= Math.max(1, root.maxDepth); lv++) {
-      (function (L) { btn(String(L), function () { s.open = {}; openToDepth(root, L, s.open); s.level = L; render(viz); }, s.level === L); })(lv);
+      (function (L) { btn(String(L), function () { s.open = {}; openToDepth(root, L, s.open); s.level = L; s.center = true; render(viz); }, s.level === L); })(lv);
     }
-    btn('Expand all', function () { s.open = {}; openToDepth(root, 99, s.open); s.level = null; render(viz); });
-    btn('Collapse', function () { s.open = {}; s.open[root.key] = true; s.level = 1; render(viz); });
+    html('span', 'margin-left:6px;opacity:0.8;', bar, '(click a box to drill down)');
+    btn('Expand all', function () { s.open = {}; openToDepth(root, 99, s.open); s.level = null; s.center = true; render(viz); });
+    btn('Collapse', function () { s.open = {}; s.open[root.key] = true; s.level = 1; s.center = true; render(viz); });
+    btn(cfg.orientation === 'horizontal' ? 'Top-down view' : 'Left-right view', function () {
+      cfg.orientation = cfg.orientation === 'horizontal' ? 'vertical' : 'horizontal'; s.center = true; render(viz);
+    });
     if (s.hasRate) {
       html('span', 'margin-left:10px;font-weight:bold;', bar, 'Sort');
       [['excess', 'Excess churned'], ['churned', 'Churned'], ['rate', 'Churn rate'], ['value', 'Customers']].forEach(function (o) {
         btn(o[1], function () { s.sortOverride = o[0]; viz._rebuild(); }, (s.sortOverride || cfg.sort_by) === o[0]);
       });
-      var lg = html('span', 'margin-left:auto;display:flex;align-items:center;gap:6px;', bar);
-      html('span', 'display:inline-block;width:12px;height:12px;border-radius:3px;background:' + C.pink, lg);
+      var lg = html('span', 'display:flex;align-items:center;gap:6px;margin-left:12px;', bar);
+      html('span', 'display:inline-block;width:14px;height:14px;border-radius:3px;background:' + C.pink, lg);
       html('span', '', lg, 'churns more than total');
-      html('span', 'display:inline-block;width:12px;height:12px;border-radius:3px;background:' + C.light + ';border:1px solid ' + C.blue, lg);
-      html('span', '', lg, 'less');
+      html('span', 'display:inline-block;width:14px;height:14px;border-radius:3px;margin-left:8px;background:' + C.light + ';border:2px solid ' + C.blue, lg);
+      html('span', '', lg, 'churns less');
     }
     if (s.truncatedWarning) {
-      html('div', 'font:11px Arial,sans-serif;color:' + C.pink + ';padding:4px 8px;font-weight:bold;', host,
+      html('div', 'font:bold ' + Math.round(13 * F) + 'px Arial,sans-serif;color:' + C.pink + ';padding:4px 10px;', host,
         s.rowCount + ' rows returned: the row limit may be cutting the data, so totals can be too low. Raise the tile row limit.');
     }
 
-    var size = { nw: Number(cfg.node_width) || 230, nh: s.hasRate ? 94 : 62 };
+    var nw = Math.round((Number(cfg.node_width) || 250) * F);
+    var size = { nw: nw, nh: Math.round((s.hasRate ? 150 : 96) * F) };
     var L = layout(root, s.open, cfg, size);
-    var pad = 14;
+    var pad = 24;
     var svg = el('svg', { width: L.width + pad * 2, height: L.height + pad * 2, 'font-family': 'Arial, sans-serif' }, host);
     var g = el('g', { transform: 'translate(' + pad + ',' + pad + ')' }, svg);
     var gLinks = el('g', {}, g), gNodes = el('g', {}, g);
     var rate0 = root.rate;
     var minN = Number(cfg.min_customers_colour) || 0;
 
+    // branches: dark colour per top-level branch, width = share of parent
     L.nodes.forEach(function (n) {
       n.visibleKids.forEach(function (c) {
         var d;
@@ -184,7 +195,8 @@
           d = 'M' + a1 + ',' + b1 + ' C' + a1 + ',' + my + ' ' + a2 + ',' + my + ' ' + a2 + ',' + b2;
         }
         var share = n.v ? c.v / n.v : 0;
-        el('path', { d: d, fill: 'none', stroke: C.brown, 'stroke-opacity': 0.28, 'stroke-width': Math.max(1.2, Math.min(14, share * 16)) }, gLinks);
+        el('path', { d: d, fill: 'none', stroke: BRANCH[(c.branch || 0) % BRANCH.length], 'stroke-opacity': 0.9,
+                     'stroke-linecap': 'round', 'stroke-width': Math.max(3, Math.min(22, share * 24)) }, gLinks);
       });
     });
 
@@ -194,42 +206,48 @@
       var pctTotal = root.v ? n.v / root.v : null;
       var index = (s.hasRate && n.rate !== null && rate0) ? n.rate / rate0 : null;
       var shareChurned = s.hasRate && root.v2 ? n.v2 / root.v2 : null;
+      var branchCol = BRANCH[(n.branch || 0) % BRANCH.length];
 
-      var fill = C.cream, stroke = C.brown, txt = C.brown, sub = C.brown;
-      if (isRoot) { fill = C.brown; txt = C.yellow; sub = C.cream; }
+      var fill = C.cream, stroke = branchCol, txt = C.brown, sub = C.brown;
+      if (isRoot) { fill = C.brown; stroke = C.brown; txt = C.yellow; sub = C.cream; }
       else if (s.hasRate && cfg.color_by_rate && index !== null && n.v >= minN) {
         var dev = index - 1, t = Math.min(1, Math.abs(dev) / (Number(cfg.color_saturation_at) || 0.5));
         var worse = cfg.higher_is_worse ? dev > 0 : dev < 0;
         if (Math.abs(dev) < 0.03) { fill = C.cream; }
-        else if (worse) { fill = blend(C.cream, C.pink, 0.25 + 0.75 * t); stroke = C.pink; if (t > 0.45) { txt = C.yellow; sub = C.cream; } }
-        else { fill = blend(C.cream, C.light, 0.5 + 0.5 * t); stroke = C.blue; }
+        else if (worse) { fill = blend(C.cream, C.pink, 0.3 + 0.7 * t); if (t > 0.75) { txt = C.yellow; sub = '#FFFFFF'; } }
+        else { fill = blend(C.cream, C.light, 0.55 + 0.45 * t); }
       }
 
       var hasKids = n.children && n.children.length;
       var gn = el('g', { transform: 'translate(' + n.x + ',' + n.y + ')', cursor: hasKids ? 'pointer' : 'default' }, gNodes);
-      el('rect', { width: size.nw, height: size.nh, rx: 12, ry: 12, fill: fill, stroke: stroke, 'stroke-width': isRoot ? 0 : 2 }, gn);
+      el('rect', { width: size.nw, height: size.nh, rx: 14, ry: 14, fill: fill, stroke: stroke, 'stroke-width': isRoot ? 0 : 3 }, gn);
+      if (!isRoot) el('rect', { x: 3, y: 3, width: size.nw - 6, height: Math.round(7 * F), rx: 4, fill: branchCol }, gn);
 
-      var line = function (y, text, sizePx, bold, color) {
-        var t = el('text', { x: 12, y: y, 'font-size': sizePx, 'font-weight': bold ? 'bold' : 'normal', fill: color }, gn);
+      var y = Math.round(10 * F);
+      var line = function (text, px, bold, color, gap) {
+        y += Math.round(px * F) + Math.round((gap || 5) * F);
+        var t = el('text', { x: Math.round(12 * F), y: y, 'font-size': Math.round(px * F), 'font-weight': bold ? 'bold' : 'normal', fill: color }, gn);
         t.textContent = text;
       };
-      line(18, trunc(n.label, Math.floor((size.nw - 26) / 6.4)), 12, true, txt);
-      line(37, fmtInt(n.v) + (isRoot ? ' customers' : ''), 16, true, txt);
-            var y = 56;
-      var parts = [];
-      if (!isRoot && cfg.show_pct_parent) parts.push(fmtPct(pctParent) + ' of parent');
-      if (!isRoot && cfg.show_pct_total) parts.push(fmtPct(pctTotal) + ' of total');
-      if (parts.length) { line(y, parts.join(' · '), 10.5, false, sub); y += 15; }
+      var chars = function (px) { return Math.floor((size.nw - 24 * F - (hasKids ? 26 * F : 0)) / (px * F * 0.56)); };
+      line(trunc(n.label, chars(14)), 14, true, txt, 6);
+      line(fmtInt(n.v) + (isRoot ? ' customers' : ''), 22, true, txt, 6);
+      if (!isRoot && (cfg.show_pct_parent || cfg.show_pct_total)) {
+        var parts = [];
+        if (cfg.show_pct_parent) parts.push(fmtPct(pctParent) + ' of parent');
+        if (cfg.show_pct_total) parts.push(fmtPct(pctTotal) + ' of total');
+        line(parts.join(' · '), 12.5, false, sub);
+      }
       if (s.hasRate) {
-        line(y, (cfg.rate_label || 'Churn') + ' ' + fmtPct(n.rate, 1) + (index !== null && !isRoot ? '  ×' + index.toFixed(2) : ''), 11.5, true, txt);
-        y += 15;
-        var ex = n.excess;
-        line(y, 'Churned ' + fmtK(n.v2) + (isRoot ? '' : ' · ' + fmtPct(shareChurned) + ' of churned' + (Math.abs(ex) >= 1 ? ' · ' + (ex > 0 ? '+' : '') + fmtK(ex) + ' excess' : '')), 10, false, sub);
+        line((cfg.rate_label || 'Churn') + ' ' + fmtPct(n.rate, 1) + (index !== null && !isRoot ? '   ×' + index.toFixed(2) : ''), 15, true, txt);
+        line('Churned ' + fmtK(n.v2) + (isRoot ? '' : ' · ' + fmtPct(shareChurned) + ' of churned'), 12.5, false, sub);
+        if (!isRoot && Math.abs(n.excess) >= 1) line((n.excess > 0 ? '+' : '') + fmtK(n.excess) + ' excess churned', 12.5, true, txt);
       }
       if (hasKids) {
         var open = !!s.open[n.key];
-        el('circle', { cx: size.nw - 16, cy: 15, r: 9, fill: isRoot ? C.yellow : C.brown }, gn);
-        var b = el('text', { x: size.nw - 16, y: 19.5, 'font-size': 13, 'font-weight': 'bold', fill: isRoot ? C.brown : C.yellow, 'text-anchor': 'middle' }, gn);
+        var r = Math.round(11 * F);
+        el('circle', { cx: size.nw - r - 8, cy: r + 14 * F, r: r, fill: isRoot ? C.yellow : C.brown }, gn);
+        var b = el('text', { x: size.nw - r - 8, y: r + 14 * F + 5 * F, 'font-size': Math.round(16 * F), 'font-weight': 'bold', fill: isRoot ? C.brown : C.yellow, 'text-anchor': 'middle' }, gn);
         b.textContent = open ? '−' : '+';
       }
 
@@ -246,12 +264,34 @@
 
       if (hasKids) {
         gn.addEventListener('click', function () {
-          if (s.open[n.key]) closeAll(n, s.open); else s.open[n.key] = true;
-          s.level = null;
+          if (s.open[n.key]) { closeAll(n, s.open); }
+          else {
+            if (cfg.one_branch && n.parent) n.parent.children.forEach(function (sib) { if (sib !== n) closeAll(sib, s.open); });
+            s.open[n.key] = true;
+          }
+          s.level = null; s.scrollTo = n.key;
           render(viz);
         });
       }
     });
+
+    // keep the scroll position on clicks; centre on the root after a reload / level change
+    var focus = s.scrollTo ? L.nodes.filter(function (q) { return q.key === s.scrollTo; })[0] : null;
+    s.scrollTo = null;
+    if (focus) {
+      var kids = focus.visibleKids.length ? focus.visibleKids : [focus];
+      var cx = (kids[0].x + kids[kids.length - 1].x + size.nw) / 2 + pad;
+      var cy = (L.horizontal ? (kids[0].y + kids[kids.length - 1].y + size.nh) / 2 : focus.y) + pad;
+      host.scrollLeft = Math.max(0, L.horizontal ? focus.x + pad - 40 : cx - host.clientWidth / 2);
+      host.scrollTop = Math.max(0, L.horizontal ? cy - host.clientHeight / 2 : cy - 60);
+    } else if (s.center || s.firstPaint !== false) {
+      var rootX = root.x + pad + size.nw / 2;
+      host.scrollLeft = Math.max(0, rootX - host.clientWidth / 2);
+      host.scrollTop = 0;
+      s.center = false; s.firstPaint = false;
+    } else {
+      host.scrollLeft = keepLeft; host.scrollTop = keepTop;
+    }
   }
 
   function closeAll(n, open) { delete open[n.key]; (n.children || []).forEach(function (c) { closeAll(c, open); }); }
@@ -268,14 +308,16 @@
   var OPTIONS = {
     root_label:          { section: 'Tree',   order: 1, type: 'string',  label: 'Root label', default: 'Customers active in M-1' },
     orientation:         { section: 'Tree',   order: 2, type: 'string',  label: 'Layout', display: 'select',
-                           values: [{ 'Left to right': 'horizontal' }, { 'Top to bottom': 'vertical' }], default: 'horizontal' },
-    initial_depth:       { section: 'Tree',   order: 3, type: 'number',  label: 'Levels open on load', default: 2 },
+                           values: [{ 'Top to bottom': 'vertical' }, { 'Left to right': 'horizontal' }], default: 'vertical' },
+    initial_depth:       { section: 'Tree',   order: 3, type: 'number',  label: 'Levels open on load', default: 1 },
+    one_branch:          { section: 'Tree',   order: 4, type: 'boolean', label: 'Focus mode: opening a box closes its siblings', default: true },
     max_children:        { section: 'Tree',   order: 4, type: 'number',  label: 'Max branches per node (rest = Other)', default: 10 },
     sort_by:             { section: 'Tree',   order: 5, type: 'string',  label: 'Sort branches by', display: 'select',
                            values: [{ 'Excess churned': 'excess' }, { 'Churned customers': 'churned' }, { 'Churn rate': 'rate' },
                                     { 'Customers': 'value' }, { 'Label': 'label' }], default: 'excess' },
     stop_at_null:        { section: 'Tree',   order: 6, type: 'boolean', label: 'Stop a branch at blank values', default: true },
-    node_width:          { section: 'Tree',   order: 7, type: 'number',  label: 'Node width (px)', default: 230 },
+    node_width:          { section: 'Tree',   order: 7, type: 'number',  label: 'Node width (px)', default: 250 },
+    font_scale:          { section: 'Tree',   order: 8, type: 'number',  label: 'Text size (1 = normal, 1.2 = bigger)', default: 1.1 },
     show_pct_parent:     { section: 'Labels', order: 1, type: 'boolean', label: 'Show % of parent', default: true },
     show_pct_total:      { section: 'Labels', order: 2, type: 'boolean', label: 'Show % of total', default: true },
     rate_label:          { section: 'Rate',   order: 1, type: 'string',  label: 'Rate label (2nd measure / 1st)', default: 'Churn' },
@@ -346,7 +388,7 @@
             var sig = dims.map(function (d) { return d.name; }).join(',') + '|' + data.length + '|' + cfg.initial_depth;
             if (s.sig !== sig) {
               s.open = {}; s.level = Number(cfg.initial_depth) || 1;
-              openToDepth(s.root, s.level, s.open); s.sig = sig;
+              openToDepth(s.root, s.level, s.open); s.sig = sig; s.center = true;
             }
             render(ctx);
           } catch (e) { showError(element, e); }

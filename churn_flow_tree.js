@@ -1,5 +1,6 @@
 /*
  * Churn Flow Tree — Looker custom visualization (v2)
+ 
  * ---------------------------------------------------------------------------
  * Every DIMENSION in the query is one level of the tree, in column order (use the dynamic
  * "Tree level 1..6" dimensions to let users change the levels from the dashboard).

@@ -1,5 +1,5 @@
 /**
- * hs_vm_okrs_tracker.js  — v2
+ * hs_vm_okrs_tracker.js  — v3
  * -----------------------------------------------------------------------
  * Looker custom visualization: "HS VM OKRs Tracker"
  *
@@ -7,6 +7,12 @@
  * column per month (value, MoM delta underneath with a scaled colour bar),
  * and a trailing sparkline column — in the HungerStation yellow/brown/blue
  * palette.
+ *
+ * v3 changes (backward compatible — queries without the new field render exactly as v2)
+ *  - OPTIONAL dimension ending in `.higher_is_better` (LookML yesno). When it is in
+ *    the query, delta colour means GOOD/BAD instead of UP/DOWN: e.g. Vendor Failure
+ *    Rate going down is shown in the positive colour. Rows where it is null keep
+ *    up/down colouring. Used by the Vendor Ops OKRs dashboard.
  *
  * v2 changes
  *  - FIX: percentage detection. `is_percent_kpi` is a LookML yesno, which
@@ -264,6 +270,7 @@
       var fPctFlag = find(dims, [".is_percent_kpi"]);
       var fVal = find(meas, [".value"]);
       var fDelta = find(meas, [".variance_smart"]);
+      var fHib = find(dims, [".higher_is_better"]); // optional (v3)
 
       var missing = [];
       if (!fBu) missing.push("business_unit");
@@ -362,6 +369,16 @@
         return false;
       }
 
+      // ---- direction (v3): true = higher is better, false = lower is better,
+      //      null = unknown -> plain up/down colouring (v2 behaviour) ----------
+      function rowHib(row) {
+        if (!fHib || !row[fHib]) return null;
+        var v = row[fHib].value;
+        if (v === true || /^(yes|true|1)$/i.test(String(v))) return true;
+        if (v === false || /^(no|false|0)$/i.test(String(v))) return false;
+        return null;
+      }
+
       // ---- group by BU -> KPI (query order is already the LookML sort) ---
       var buOrder = [], buMap = {};
       data.forEach(function (row) {
@@ -372,7 +389,7 @@
         if (!buMap[bu]) { buMap[bu] = { order: [], kpis: {} }; buOrder.push(bu); }
         var b = buMap[bu];
         if (!b.kpis[kpi]) {
-          b.kpis[kpi] = { isPercent: rowIsPercent(row), cells: {} };
+          b.kpis[kpi] = { isPercent: rowIsPercent(row), hib: rowHib(row), cells: {} };
           b.order.push(kpi);
         }
         b.kpis[kpi].cells[key] = {
@@ -457,7 +474,8 @@
 
             if (d != null && !isNaN(d)) {
               var dn = Number(d);
-              var col = dn < 0 ? colNeg : colPos;
+              var good = k.hib === null ? dn >= 0 : (k.hib ? dn >= 0 : dn <= 0);
+              var col = good ? colPos : colNeg;
               var txt = k.isPercent ? dn.toFixed(decPp) : dn.toFixed(decPct) + "%";
               if (arrows) txt = (dn < 0 ? "▼ " : "▲ ") + txt;
               var barW = scaledBar && maxAbs > 0

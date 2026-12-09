@@ -1,5 +1,5 @@
 /*
- * Churn NSE Flow — Looker custom visualization (v1.0)
+ * Churn NSE Flow — Looker custom visualization (v1.3: contribution to churned + contribution to total)
  * ---------------------------------------------------------------------------
  * Fixed churn flow tree: Total -> Retained / Churned -> Seamless / Non-seamless
  *   Seamless     -> Visited app / Did not visit -> drop stage of the last visit   (shades of pink)
@@ -9,6 +9,7 @@
  *
  * Query (explore cx_churn_flow_monthly), in this order:
  *   dimensions: churn_month (month), nse_basis, component, drop_stage
+ *   optional  : is_focus_month (yes/no) -> month opened on load = the dashboard Churn Month filter
  *   measures  : customers, churned_customers
  * Brand palette: FBEF00 yellow, FEFFF8 cream, 5E2D20 brown, 13B1E2 blue, ED2FB7 pink, D4E9FF light blue.
  *
@@ -56,11 +57,14 @@
     var fs = find(dims, function (n) { return n.indexOf('drop_stage') >= 0; }, 3);
     var mc = find(meas, function (n) { return /\.customers$/.test(n); }, 0);
     var mh = find(meas, function (n) { return n.indexOf('churned') >= 0; }, 1);
+    var ff = null;
+    for (var j = 0; j < dims.length; j++) if (dims[j].name.indexOf('is_focus_month') >= 0) ff = dims[j];
     if (!fm || !fb || !fc || !fs || !mc || !mh)
       throw new Error('Needs dimensions churn_month, nse_basis, component, drop_stage and measures customers, churned customers.');
     return data.map(function (r) {
       return { m: String(val(r[fm.name]) || '').slice(0, 7), b: val(r[fb.name]), c: val(r[fc.name]) || 'Seamless',
-               s: val(r[fs.name]) || 'Not-Returned', cu: num(r[mc.name]), ch: num(r[mh.name]) };
+               s: val(r[fs.name]) || 'Not-Returned', cu: num(r[mc.name]), ch: num(r[mh.name]),
+               f: ff ? /^(yes|true)$/i.test(String(val(r[ff.name]))) : false };
     }).filter(function (r) { return r.m && r.b; });
   }
 
@@ -101,16 +105,19 @@
     if (def.kind === 'retained') {
       if (which === 'rate')  return all.cu ? (all.cu - all.ch) / all.cu : null;
       if (which === 'count') return all.cu - all.ch;
+      if (which === 'total') return all.cu ? (all.cu - all.ch) / all.cu : null;
       return null;
     }
     if (def.kind === 'total' || def.kind === 'churned') {
       if (which === 'rate')  return all.cu ? all.ch / all.cu : null;
       if (which === 'count') return all.ch;
+      if (which === 'total') return def.kind === 'churned' ? (all.cu ? all.ch / all.cu : null) : 1;
       return def.kind === 'churned' ? 1 : null;
     }
     if (which === 'rate')  return a.cu ? a.ch / a.cu : null;
     if (which === 'count') return a.ch;
-    return all.ch ? a.ch / all.ch : null;   // share of all churned
+    if (which === 'total') return all.cu ? a.ch / all.cu : null;   // contribution to total customers
+    return all.ch ? a.ch / all.ch : null;   // contribution to all churned
   }
 
   // ------------------------------------------------------------------ render
@@ -280,7 +287,8 @@
     var upto = s.months.indexOf(s.month);
     var months = s.months.slice(Math.max(0, upto - 11), upto + 1);
     var which = s.metric;
-    if (which === 'share' && (def.kind === 'total' || def.kind === 'retained' || def.kind === 'churned')) which = 'rate';
+    if (which === 'share' && def.kind) which = 'rate';
+    if (which === 'total' && def.kind === 'total') which = 'rate';
     var vals = months.map(function (m) { return metric(rows, s, s.sel, m, which); });
     var ref = which === 'rate' && !def.kind ? months.map(function (m) { return metric(rows, s, 'churned', m, 'rate'); }) : null;
     var fmt = which === 'count' ? function (v) { return v === null ? '\u2013' : fmtInt(v); } : function (v) { return fmtPct(v, 1); };
@@ -291,8 +299,9 @@
     h('b', 'font-size:17px', top, def.label);
     h('span', 'opacity:.8', top, '\u00B7 12 months to ' + monthLabel(s.month) + ' \u00B7 ' + s.basis + ' basis');
     h('span', 'flex:1', top);
-    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', '% of all churned']].forEach(function (o) {
+    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', '% of all churned'], ['total', 'Contribution %']].forEach(function (o) {
       if (o[0] === 'share' && def.kind) return;
+      if (o[0] === 'total' && def.kind === 'total') return;
       var on = which === o[0];
       var b = h('button', 'border:2px solid ' + C.brown + ';border-radius:999px;padding:4px 11px;font:bold 12px Arial,sans-serif;cursor:pointer;background:' +
         (on ? C.brown : C.cream) + ';color:' + (on ? C.yellow : C.brown), top, o[1]);
@@ -300,6 +309,21 @@
     });
     if (which === 'rate' && !def.kind) h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
       'Churn rate = churned \u00F7 all customers in this box (churned + retained). Dashed line = overall churn rate.');
+    if (which === 'share') h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
+      'Contribution = churned in this box \u00F7 all churned customers (how much of the churn comes from here). Hover a point for the pp it adds to the churn rate' +
+      (def.parent && !s.defs[def.parent].kind ? ' and its share of ' + s.defs[def.parent].label + ' churners.' : '.'));
+    if (which === 'total') h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
+      'Contribution % = ' + (def.kind === 'retained' ? 'retained' : 'churned') + ' customers in this box \u00F7 all active customers (the big % on the box). Boxes add up: Seamless % + Non-seamless % = Churn %.');
+    function ppOfRate(m) {
+      var a = aggregate(rows, s.basis, m, function () { return true; });
+      var c = metric(rows, s, s.sel, m, 'count');
+      return a.cu && c !== null ? c / a.cu : null;
+    }
+    function shareOfParent(m) {
+      if (!def.parent || s.defs[def.parent].kind) return null;
+      var pc = metric(rows, s, def.parent, m, 'count'), c = metric(rows, s, s.sel, m, 'count');
+      return pc ? c / pc : null;
+    }
 
     // KPIs
     var last = vals[vals.length - 1], prev = vals.length > 1 ? vals[vals.length - 2] : null;
@@ -320,7 +344,7 @@
     k('Peak month', peakIdx >= 0 ? monthLabel(months[peakIdx]) + ' \u00B7 ' + fmt(vals[peakIdx]) : '\u2013');
 
     // chart
-    var W = Math.max(520, (panel.clientWidth || 900) - 30), H = 220, pl = 58, pr = 34, pt = 14, pb = 28;
+    var W = Math.max(520, (panel.clientWidth || 900) - 30), H = 240, pl = 58, pr = 34, pt = 30, pb = 28;
     var pool = valid.concat(ref ? ref.filter(function (v) { return v !== null; }) : []);
     var mx = Math.max.apply(null, pool.concat([0])), mn = Math.min.apply(null, pool.concat([mx]));
     var span = mx - mn || Math.abs(mx) || 1; mx += span * 0.15; mn = Math.max(0, mn - span * 0.15);
@@ -350,16 +374,27 @@
     var tip = h('div', 'position:absolute;pointer-events:none;display:none;background:' + C.brown + ';color:' + C.yellow + ';border-radius:10px;padding:6px 10px;font:12px Arial,sans-serif;white-space:nowrap;z-index:5', chartWrap);
     vals.forEach(function (v, i) {
       if (v === null) return;
+      el('text', { x: X(i), y: Y(v) - 11, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 'bold', fill: C.brown,
+                   stroke: C.white, 'stroke-width': 3, 'paint-order': 'stroke' },
+         which === 'count' ? fmtK(v) : (v * 100).toFixed(1) + '%');
       var c = el('circle', { cx: X(i), cy: Y(v), r: i === vals.length - 1 ? 6 : 4.5, fill: i === vals.length - 1 ? C.brown : lineCol, stroke: C.white, 'stroke-width': 2, style: 'cursor:pointer' });
       var hit = el('circle', { cx: X(i), cy: Y(v), r: 14, fill: 'transparent', style: 'cursor:pointer' });
       hit.addEventListener('mouseenter', function () {
         var wr = chartWrap.getBoundingClientRect(), sc = (wr.width || W) / W;
         tip.innerHTML = '';
         h('b', '', tip, monthLabel(months[i]));
-        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : 'Share of churned ') + fmt(v));
+        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : '') + fmt(v) + (which === 'share' ? ' of all churned customers' : which === 'total' ? ' of total customers (contribution %)' : ''));
         if (ref && ref[i] !== null) h('div', 'color:' + C.cream, tip, 'Overall churn ' + fmtPct(ref[i]));
+        if (which === 'total' && !def.kind) {
+          h('div', 'color:' + C.cream, tip, fmtInt(metric(rows, s, s.sel, months[i], 'count')) + ' churned \u00B7 ' + fmtPct(metric(rows, s, s.sel, months[i], 'share')) + ' of all churned');
+        }
+        if (which === 'share') {
+          h('div', 'color:' + C.cream, tip, 'Adds ' + (ppOfRate(months[i]) * 100).toFixed(2) + ' pp to the churn rate');
+          var sp = shareOfParent(months[i]);
+          if (sp !== null) h('div', 'color:' + C.cream, tip, fmtPct(sp) + ' of ' + s.defs[def.parent].label + ' churners');
+        }
         tip.style.display = 'block';
-        tip.style.left = Math.min(X(i) * sc + 10, (wr.width || W) - 170) + 'px';
+        var tw = tip.offsetWidth || 220; tip.style.left = Math.max(0, (X(i) * sc + 12 + tw > (wr.width || W)) ? X(i) * sc - tw - 12 : X(i) * sc + 12) + 'px';
         tip.style.top = Math.max(Y(v) * sc - 46, 0) + 'px';
         c.setAttribute('r', 7);
       });
@@ -407,7 +442,11 @@
         var s = element.__cnf || (element.__cnf = {});
         s.defs = nodeDefs();
         s.months = months;
-        if (!s.month || months.indexOf(s.month) < 0) s.month = months[months.length - 1];
+        // month from the dashboard Churn Month filter (is_focus_month); re-applied whenever the filter changes,
+        // otherwise the in-chart picker keeps the user's choice
+        var focus = rows.filter(function (r) { return r.f; }).map(function (r) { return r.m; }).sort();
+        var focusMonth = focus.length ? focus[focus.length - 1] : months[months.length - 1];
+        if (s.focus !== focusMonth || !s.month || months.indexOf(s.month) < 0) { s.month = focusMonth; s.focus = focusMonth; }
         if (!s.basis) s.basis = (config && config.default_basis) || 'Last order';
         if (!s.sel) s.sel = (config && config.default_node) || 'nse';
         if (!s.metric) s.metric = 'rate';

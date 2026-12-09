@@ -1,5 +1,5 @@
 /*
- * Churn NSE Flow — Looker custom visualization (v1.2: contribution trend)
+ * Churn NSE Flow — Looker custom visualization (v1.3: contribution to churned + contribution to total)
  * ---------------------------------------------------------------------------
  * Fixed churn flow tree: Total -> Retained / Churned -> Seamless / Non-seamless
  *   Seamless     -> Visited app / Did not visit -> drop stage of the last visit   (shades of pink)
@@ -105,16 +105,19 @@
     if (def.kind === 'retained') {
       if (which === 'rate')  return all.cu ? (all.cu - all.ch) / all.cu : null;
       if (which === 'count') return all.cu - all.ch;
+      if (which === 'total') return all.cu ? (all.cu - all.ch) / all.cu : null;
       return null;
     }
     if (def.kind === 'total' || def.kind === 'churned') {
       if (which === 'rate')  return all.cu ? all.ch / all.cu : null;
       if (which === 'count') return all.ch;
+      if (which === 'total') return def.kind === 'churned' ? (all.cu ? all.ch / all.cu : null) : 1;
       return def.kind === 'churned' ? 1 : null;
     }
     if (which === 'rate')  return a.cu ? a.ch / a.cu : null;
     if (which === 'count') return a.ch;
-    return all.ch ? a.ch / all.ch : null;   // share of all churned
+    if (which === 'total') return all.cu ? a.ch / all.cu : null;   // contribution to total customers
+    return all.ch ? a.ch / all.ch : null;   // contribution to all churned
   }
 
   // ------------------------------------------------------------------ render
@@ -284,7 +287,8 @@
     var upto = s.months.indexOf(s.month);
     var months = s.months.slice(Math.max(0, upto - 11), upto + 1);
     var which = s.metric;
-    if (which === 'share' && (def.kind === 'total' || def.kind === 'retained' || def.kind === 'churned')) which = 'rate';
+    if (which === 'share' && def.kind) which = 'rate';
+    if (which === 'total' && def.kind === 'total') which = 'rate';
     var vals = months.map(function (m) { return metric(rows, s, s.sel, m, which); });
     var ref = which === 'rate' && !def.kind ? months.map(function (m) { return metric(rows, s, 'churned', m, 'rate'); }) : null;
     var fmt = which === 'count' ? function (v) { return v === null ? '\u2013' : fmtInt(v); } : function (v) { return fmtPct(v, 1); };
@@ -295,8 +299,9 @@
     h('b', 'font-size:17px', top, def.label);
     h('span', 'opacity:.8', top, '\u00B7 12 months to ' + monthLabel(s.month) + ' \u00B7 ' + s.basis + ' basis');
     h('span', 'flex:1', top);
-    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', 'Contribution to churn']].forEach(function (o) {
+    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', '% of all churned'], ['total', '% of total customers']].forEach(function (o) {
       if (o[0] === 'share' && def.kind) return;
+      if (o[0] === 'total' && def.kind === 'total') return;
       var on = which === o[0];
       var b = h('button', 'border:2px solid ' + C.brown + ';border-radius:999px;padding:4px 11px;font:bold 12px Arial,sans-serif;cursor:pointer;background:' +
         (on ? C.brown : C.cream) + ';color:' + (on ? C.yellow : C.brown), top, o[1]);
@@ -307,6 +312,8 @@
     if (which === 'share') h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
       'Contribution = churned in this box \u00F7 all churned customers (how much of the churn comes from here). Hover a point for the pp it adds to the churn rate' +
       (def.parent && !s.defs[def.parent].kind ? ' and its share of ' + s.defs[def.parent].label + ' churners.' : '.'));
+    if (which === 'total') h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
+      '% of total customers = ' + (def.kind === 'retained' ? 'retained' : 'churned') + ' customers in this box \u00F7 all active customers (the big % on the box). Boxes add up: Seamless % + Non-seamless % = Churn %.');
     function ppOfRate(m) {
       var a = aggregate(rows, s.basis, m, function () { return true; });
       var c = metric(rows, s, s.sel, m, 'count');
@@ -376,8 +383,11 @@
         var wr = chartWrap.getBoundingClientRect(), sc = (wr.width || W) / W;
         tip.innerHTML = '';
         h('b', '', tip, monthLabel(months[i]));
-        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : 'Contribution ') + fmt(v) + (which === 'share' ? ' of all churned' : ''));
+        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : '') + fmt(v) + (which === 'share' ? ' of all churned customers' : which === 'total' ? ' of total customers' : ''));
         if (ref && ref[i] !== null) h('div', 'color:' + C.cream, tip, 'Overall churn ' + fmtPct(ref[i]));
+        if (which === 'total' && !def.kind) {
+          h('div', 'color:' + C.cream, tip, fmtInt(metric(rows, s, s.sel, months[i], 'count')) + ' churned \u00B7 ' + fmtPct(metric(rows, s, s.sel, months[i], 'share')) + ' of all churned');
+        }
         if (which === 'share') {
           h('div', 'color:' + C.cream, tip, 'Adds ' + (ppOfRate(months[i]) * 100).toFixed(2) + ' pp to the churn rate');
           var sp = shareOfParent(months[i]);

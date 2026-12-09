@@ -1,5 +1,5 @@
 /*
- * Churn NSE Flow — Looker custom visualization (v1.1: dashboard churn month filter)
+ * Churn NSE Flow — Looker custom visualization (v1.2: contribution trend)
  * ---------------------------------------------------------------------------
  * Fixed churn flow tree: Total -> Retained / Churned -> Seamless / Non-seamless
  *   Seamless     -> Visited app / Did not visit -> drop stage of the last visit   (shades of pink)
@@ -295,7 +295,7 @@
     h('b', 'font-size:17px', top, def.label);
     h('span', 'opacity:.8', top, '\u00B7 12 months to ' + monthLabel(s.month) + ' \u00B7 ' + s.basis + ' basis');
     h('span', 'flex:1', top);
-    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', '% of all churned']].forEach(function (o) {
+    [['rate', def.kind === 'retained' ? 'Retention rate' : 'Churn rate'], ['count', def.kind === 'retained' ? 'Retained customers' : 'Churned customers'], ['share', 'Contribution to churn']].forEach(function (o) {
       if (o[0] === 'share' && def.kind) return;
       var on = which === o[0];
       var b = h('button', 'border:2px solid ' + C.brown + ';border-radius:999px;padding:4px 11px;font:bold 12px Arial,sans-serif;cursor:pointer;background:' +
@@ -304,6 +304,19 @@
     });
     if (which === 'rate' && !def.kind) h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
       'Churn rate = churned \u00F7 all customers in this box (churned + retained). Dashed line = overall churn rate.');
+    if (which === 'share') h('div', 'width:100%;font:12px Arial,sans-serif;color:' + C.brown + ';opacity:.85', top,
+      'Contribution = churned in this box \u00F7 all churned customers (how much of the churn comes from here). Hover a point for the pp it adds to the churn rate' +
+      (def.parent && !s.defs[def.parent].kind ? ' and its share of ' + s.defs[def.parent].label + ' churners.' : '.'));
+    function ppOfRate(m) {
+      var a = aggregate(rows, s.basis, m, function () { return true; });
+      var c = metric(rows, s, s.sel, m, 'count');
+      return a.cu && c !== null ? c / a.cu : null;
+    }
+    function shareOfParent(m) {
+      if (!def.parent || s.defs[def.parent].kind) return null;
+      var pc = metric(rows, s, def.parent, m, 'count'), c = metric(rows, s, s.sel, m, 'count');
+      return pc ? c / pc : null;
+    }
 
     // KPIs
     var last = vals[vals.length - 1], prev = vals.length > 1 ? vals[vals.length - 2] : null;
@@ -324,7 +337,7 @@
     k('Peak month', peakIdx >= 0 ? monthLabel(months[peakIdx]) + ' \u00B7 ' + fmt(vals[peakIdx]) : '\u2013');
 
     // chart
-    var W = Math.max(520, (panel.clientWidth || 900) - 30), H = 220, pl = 58, pr = 34, pt = 14, pb = 28;
+    var W = Math.max(520, (panel.clientWidth || 900) - 30), H = 240, pl = 58, pr = 34, pt = 30, pb = 28;
     var pool = valid.concat(ref ? ref.filter(function (v) { return v !== null; }) : []);
     var mx = Math.max.apply(null, pool.concat([0])), mn = Math.min.apply(null, pool.concat([mx]));
     var span = mx - mn || Math.abs(mx) || 1; mx += span * 0.15; mn = Math.max(0, mn - span * 0.15);
@@ -354,16 +367,24 @@
     var tip = h('div', 'position:absolute;pointer-events:none;display:none;background:' + C.brown + ';color:' + C.yellow + ';border-radius:10px;padding:6px 10px;font:12px Arial,sans-serif;white-space:nowrap;z-index:5', chartWrap);
     vals.forEach(function (v, i) {
       if (v === null) return;
+      el('text', { x: X(i), y: Y(v) - 11, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 'bold', fill: C.brown,
+                   stroke: C.white, 'stroke-width': 3, 'paint-order': 'stroke' },
+         which === 'count' ? fmtK(v) : (v * 100).toFixed(1) + '%');
       var c = el('circle', { cx: X(i), cy: Y(v), r: i === vals.length - 1 ? 6 : 4.5, fill: i === vals.length - 1 ? C.brown : lineCol, stroke: C.white, 'stroke-width': 2, style: 'cursor:pointer' });
       var hit = el('circle', { cx: X(i), cy: Y(v), r: 14, fill: 'transparent', style: 'cursor:pointer' });
       hit.addEventListener('mouseenter', function () {
         var wr = chartWrap.getBoundingClientRect(), sc = (wr.width || W) / W;
         tip.innerHTML = '';
         h('b', '', tip, monthLabel(months[i]));
-        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : 'Share of churned ') + fmt(v));
+        h('div', '', tip, (which === 'rate' ? (def.kind === 'retained' ? 'Retention ' : 'Churn rate ') : which === 'count' ? (def.kind === 'retained' ? 'Retained ' : 'Churned ') : 'Contribution ') + fmt(v) + (which === 'share' ? ' of all churned' : ''));
         if (ref && ref[i] !== null) h('div', 'color:' + C.cream, tip, 'Overall churn ' + fmtPct(ref[i]));
+        if (which === 'share') {
+          h('div', 'color:' + C.cream, tip, 'Adds ' + (ppOfRate(months[i]) * 100).toFixed(2) + ' pp to the churn rate');
+          var sp = shareOfParent(months[i]);
+          if (sp !== null) h('div', 'color:' + C.cream, tip, fmtPct(sp) + ' of ' + s.defs[def.parent].label + ' churners');
+        }
         tip.style.display = 'block';
-        tip.style.left = Math.min(X(i) * sc + 10, (wr.width || W) - 170) + 'px';
+        var tw = tip.offsetWidth || 220; tip.style.left = Math.max(0, (X(i) * sc + 12 + tw > (wr.width || W)) ? X(i) * sc - tw - 12 : X(i) * sc + 12) + 'px';
         tip.style.top = Math.max(Y(v) * sc - 46, 0) + 'px';
         c.setAttribute('r', 7);
       });
